@@ -1,469 +1,536 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { problems, type Problem } from "@/lib/problems";
+import {
+  ApiError,
+  checkReadiness,
+  createSubmission,
+  getSubmission,
+  listProblems,
+  normalizeApiBase,
+} from "@/lib/api";
+import { isTerminalStatus, pluralize, statusLabel } from "@/lib/format";
+import { fallbackProblems, mergeProblems } from "@/lib/problems";
+import {
+  clearStoredHistory,
+  loadHistory,
+  saveHistory,
+} from "@/lib/storage";
+import type {
+  HistoryEntry,
+  Problem,
+  ServiceStatus,
+  Submission,
+} from "@/lib/types";
 
-interface ResultRecord {
-  id: string;
-  test_case_id: string | null;
-  status: string;
-  actual_stdout: string;
-  stderr: string;
-  exit_code: number | null;
-  duration_ms: number;
+import { ApiStatus } from "./ApiStatus";
+import { CodeEditor } from "./CodeEditor";
+import { ProblemList } from "./ProblemList";
+import { ProblemPanel } from "./ProblemPanel";
+import { ResultConsole, type Notice } from "./ResultConsole";
+
+const POLL_INTERVAL_MS = 600;
+const POLL_ATTEMPTS = 100;
+const MAX_CODE_BYTES = 65_536;
+
+type CatalogState = "loading" | "ready" | "fallback";
+type MobilePane = "problems" | "problem" | "code";
+
+interface CodeWorkspaceProps {
+  initialApiBaseUrl: string;
 }
 
-interface SubmissionResult {
-  id: string;
-  problem_id: string;
-  status: string;
-  created_at: string;
-  finished_at: string | null;
-  results: ResultRecord[];
-}
-
-interface HistoryRow {
-  id: string;
-  problem: string;
-  status: string;
-  time: string;
-}
-
-type BusyMode = "run" | "submit" | null;
-
-const terminalStatuses = new Set(["passed", "failed", "error", "timed_out"]);
-
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function statusLabel(status: string) {
-  if (status === "passed") return "Accepted";
-  if (status === "failed") return "Wrong Answer";
-  if (status === "error") return "Runtime Error";
-  if (status === "timed_out") return "Time Limit Exceeded";
-  if (status === "running") return "Judging";
-  if (status === "queued") return "Pending";
-  return status;
-}
-
-function statusClass(status: string) {
-  if (status === "passed") return "accepted";
-  if (status === "failed") return "wrong";
-  if (status === "error") return "error";
-  if (status === "timed_out") return "timeout";
-  return "pending";
-}
-
-export function CodeWorkspace() {
-  const [apiBase, setApiBase] = useState(
-    process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000",
+export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
+  const configuredBase = useMemo(
+    () => normalizeApiBase(initialApiBaseUrl),
+    [initialApiBaseUrl],
   );
-  const [activeProblemId, setActiveProblemId] = useState(problems[0].id);
-  const [search, setSearch] = useState("");
-  const [difficulty, setDifficulty] = useState<"All" | "Easy" | "Medium">("All");
-  const [problemTab, setProblemTab] = useState<"description" | "submissions">("description");
-  const [resultTab, setResultTab] = useState<"testcase" | "result">("testcase");
-  const [selectedExample, setSelectedExample] = useState(0);
-  const [code, setCode] = useState(problems[0].starterCode);
-  const [result, setResult] = useState<SubmissionResult | null>(null);
-  const [history, setHistory] = useState<HistoryRow[]>([]);
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState<BusyMode>(null);
 
-  const activeProblem = problems.find((item) => item.id === activeProblemId) ?? problems[0];
-  const lineCount = code.split("\n").length;
+  const [apiBase, setApiBase] = useState(configuredBase);
+  const [health, setHealth] = useState<ServiceStatus>({
+    state: "checking",
+    detail: "Checking API",
+    checkedAt: null,
+  });
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [catalogState, setCatalogState] = useState<CatalogState>("loading");
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogReload, setCatalogReload] = useState(0);
+  const [activeProblemId, setActiveProblemId] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [submission, setSubmission] = useState<Submission | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [mobilePane, setMobilePane] = useState<MobilePane>("problem");
 
-  const visibleProblems = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return problems.filter((problem) => {
-      const matchesQuery = problem.title.toLowerCase().includes(query);
-      const matchesDifficulty = difficulty === "All" || problem.difficulty === difficulty;
-      return matchesQuery && matchesDifficulty;
+  const draftsRef = useRef<Record<string, string>>({});
+  const activeProblemIdRef = useRef<string | null>(null);
+  const runTokenRef = useRef(0);
+  const historyLoadTokenRef = useRef(0);
+
+  const activeProblem = useMemo(
+    () => problems.find((problem) => problem.id === activeProblemId) ?? null,
+    [activeProblemId, problems],
+  );
+  const lineCount = code ? code.split("\n").length : 1;
+  const canSubmit = Boolean(activeProblem) && !busy && health.state === "ready";
+
+  useEffect(() => {
+    activeProblemIdRef.current = activeProblemId;
+  }, [activeProblemId]);
+
+  useEffect(() => {
+    const loaded = loadHistory();
+    setHistory(loaded);
+    setHistoryLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (historyLoaded) saveHistory(history);
+  }, [history, historyLoaded]);
+
+  useEffect(() => {
+    return () => {
+      runTokenRef.current += 1;
+      historyLoadTokenRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function run(showChecking: boolean) {
+      if (showChecking) {
+        setHealth({ state: "checking", detail: "Checking API", checkedAt: null });
+      }
+      const next = await checkReadiness(apiBase);
+      if (!cancelled) setHealth(next);
+    }
+
+    void run(true);
+    const interval = window.setInterval(() => void run(false), 30_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [apiBase]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCatalogState("loading");
+    setCatalogError("");
+
+    listProblems(apiBase)
+      .then((apiProblems) => {
+        if (cancelled) return;
+        setProblems(mergeProblems(apiProblems));
+        setCatalogState("ready");
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setProblems(fallbackProblems);
+        setCatalogState("fallback");
+        setCatalogError(
+          error instanceof Error ? error.message : "The problem catalog could not be loaded.",
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBase, catalogReload]);
+
+  useEffect(() => {
+    if (!problems.length) {
+      setActiveProblemId(null);
+      return;
+    }
+
+    if (activeProblemId && problems.some((problem) => problem.id === activeProblemId)) {
+      return;
+    }
+
+    const first = problems[0];
+    setActiveProblemId(first.id);
+    activeProblemIdRef.current = first.id;
+    setCode(draftsRef.current[first.id] ?? first.starterCode);
+    setSubmission(null);
+    setNotice(null);
+  }, [activeProblemId, problems]);
+
+  async function refreshHealth() {
+    setHealth({ state: "checking", detail: "Checking API", checkedAt: null });
+    setHealth(await checkReadiness(apiBase));
+  }
+
+  function retryCatalog() {
+    setCatalogReload((current) => current + 1);
+    void refreshHealth();
+  }
+
+  function applyApiBase(value: string) {
+    const nextBase = normalizeApiBase(value);
+    runTokenRef.current += 1;
+    historyLoadTokenRef.current += 1;
+    setBusy(false);
+    setLoadingHistoryId(null);
+    setSubmission(null);
+    setNotice({
+      tone: "info",
+      message: nextBase
+        ? `Using API endpoint ${nextBase}.`
+        : "Using same-origin API routing.",
     });
-  }, [search, difficulty]);
+
+    if (nextBase === apiBase) {
+      setCatalogReload((current) => current + 1);
+      void refreshHealth();
+      return;
+    }
+
+    setApiBase(nextBase);
+  }
 
   function selectProblem(problem: Problem) {
+    setMobilePane("problem");
+    if (problem.id === activeProblemId) return;
+
     setActiveProblemId(problem.id);
-    setCode(problem.starterCode);
-    setResult(null);
-    setSelectedExample(0);
-    setProblemTab("description");
-    setResultTab("testcase");
-    setNotice("");
+    activeProblemIdRef.current = problem.id;
+    setCode(draftsRef.current[problem.id] ?? problem.starterCode);
+    setSubmission(null);
+    setNotice(null);
   }
 
-  async function pollResult(base: string, submissionId: string) {
-    for (let attempt = 0; attempt < 30; attempt += 1) {
-      await delay(500);
-      const response = await fetch(`${base}/api/v1/submissions/${submissionId}`);
-      if (!response.ok) {
-        throw new Error(`Result request failed with ${response.status}`);
-      }
-      const latest = (await response.json()) as SubmissionResult;
-      setResult(latest);
-      if (terminalStatuses.has(latest.status)) {
-        return latest;
-      }
+  function changeCode(value: string) {
+    setCode(value);
+    if (activeProblemId) {
+      draftsRef.current[activeProblemId] = value;
     }
-    throw new Error("Judging did not finish in time.");
   }
 
-  async function judge(mode: "run" | "submit") {
-    const base = apiBase.replace(/\/$/, "");
-    const submissionId = crypto.randomUUID();
-    const timestamp = new Date().toLocaleTimeString();
+  function resetCode() {
+    if (!activeProblem) return;
+    delete draftsRef.current[activeProblem.id];
+    setCode(activeProblem.starterCode);
+    setNotice({ tone: "info", message: "Editor reset to the starter code." });
+  }
 
-    setBusy(mode);
-    setNotice(mode === "run" ? "Running sample tests..." : "Submitting solution...");
-    setResult(null);
-    setResultTab("testcase");
-    setHistory((current) => [
-      {
-        id: submissionId,
-        problem: activeProblem.title,
-        status: "Pending",
-        time: timestamp,
-      },
-      ...current,
-    ]);
+  function updateHistoryStatus(id: string, status: string) {
+    setHistory((current) =>
+      current.map((entry) => (entry.id === id ? { ...entry, status } : entry)),
+    );
+  }
+
+  function finalNotice(result: Submission, problemTitle: string): Notice {
+    const label = statusLabel(result.status);
+    return {
+      tone: result.status === "passed" ? "success" : result.status === "failed" ? "error" : "info",
+      message:
+        result.status === "passed"
+          ? `${problemTitle}: ${label}.`
+          : `${problemTitle}: ${label}. Open Result for details.`,
+    };
+  }
+
+  async function submitCode() {
+    if (!activeProblem) {
+      setNotice({ tone: "error", message: "Select a problem before submitting." });
+      return;
+    }
+
+    if (busy) return;
+
+    if (!code.trim()) {
+      setNotice({ tone: "error", message: "Write a solution before submitting." });
+      return;
+    }
+
+    if (new TextEncoder().encode(code).length > MAX_CODE_BYTES) {
+      setNotice({
+        tone: "error",
+        message: `Code must be ${MAX_CODE_BYTES / 1024} KiB or smaller.`,
+      });
+      return;
+    }
+
+    if (health.state !== "ready") {
+      setNotice({
+        tone: "error",
+        message: "The submission service is not ready. Check the API status and retry.",
+      });
+      return;
+    }
+
+    const token = runTokenRef.current + 1;
+    runTokenRef.current = token;
+
+    const submissionId = crypto.randomUUID();
+    const problemId = activeProblem.id;
+    const problemTitle = activeProblem.title;
+    const submittedCode = code;
+    const entry: HistoryEntry = {
+      id: submissionId,
+      problemId,
+      problemTitle,
+      status: "queued",
+      createdAt: new Date().toISOString(),
+      code: submittedCode,
+    };
+
+    setHistory((current) => [entry, ...current]);
+    setSubmission(null);
+    setNotice({ tone: "info", message: `Submitting ${problemTitle} to the judge…` });
+    setBusy(true);
+    setMobilePane("code");
 
     try {
-      const response = await fetch(`${base}/api/v1/submissions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          submission_id: submissionId,
-          problem_id: activeProblem.id,
-          code,
-        }),
+      let latest = await createSubmission(apiBase, {
+        submission_id: submissionId,
+        problem_id: problemId,
+        code: submittedCode,
       });
-      if (!response.ok) {
-        throw new Error(`Submission failed with ${response.status}: ${await response.text()}`);
+
+      if (token !== runTokenRef.current) return;
+      if (activeProblemIdRef.current === problemId) setSubmission(latest);
+      updateHistoryStatus(submissionId, latest.status);
+
+      let attempts = 0;
+      while (!isTerminalStatus(latest.status) && attempts < POLL_ATTEMPTS) {
+        await delay(POLL_INTERVAL_MS);
+        if (token !== runTokenRef.current) return;
+
+        latest = await getSubmission(apiBase, submissionId);
+        if (token !== runTokenRef.current) return;
+
+        if (activeProblemIdRef.current === problemId) setSubmission(latest);
+        updateHistoryStatus(submissionId, latest.status);
+        attempts += 1;
       }
 
-      const created = (await response.json()) as SubmissionResult;
-      setResult(created);
-      const finalResult = await pollResult(base, submissionId);
-      setHistory((current) =>
-        current.map((row) =>
-          row.id === submissionId ? { ...row, status: finalResult.status } : row,
-        ),
-      );
-      setResultTab(mode === "run" ? "testcase" : "result");
-      setNotice(
-        mode === "run"
-          ? `Run complete: ${statusLabel(finalResult.status)}`
-          : `Submission complete: ${statusLabel(finalResult.status)}`,
-      );
+      if (!isTerminalStatus(latest.status)) {
+        throw new ApiError(
+          "Judging is taking longer than expected. Open the submission from History to check again.",
+        );
+      }
+
+      setNotice(finalNotice(latest, problemTitle));
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Request failed.";
-      setNotice(message);
-      setHistory((current) =>
-        current.map((row) =>
-          row.id === submissionId ? { ...row, status: "error" } : row,
-        ),
-      );
+      if (token !== runTokenRef.current) return;
+      updateHistoryStatus(submissionId, "error");
+      setNotice({
+        tone: "error",
+        message: error instanceof Error ? error.message : "Submission failed.",
+      });
     } finally {
-      setBusy(null);
+      if (token === runTokenRef.current) setBusy(false);
     }
   }
 
-  const example = activeProblem.examples[selectedExample] ?? activeProblem.examples[0];
-  const matchingResult = result?.results.find(
-    (item) => item.actual_stdout.trim() === example.output.trim(),
-  );
-  const firstResult = result?.results[0] ?? null;
+  async function openHistory(entry: HistoryEntry) {
+    runTokenRef.current += 1;
+    const token = historyLoadTokenRef.current + 1;
+    historyLoadTokenRef.current = token;
+
+    const problem = problems.find((item) => item.id === entry.problemId);
+    if (problem) {
+      setActiveProblemId(problem.id);
+      activeProblemIdRef.current = problem.id;
+    }
+
+    setBusy(false);
+    setCode(entry.code);
+    draftsRef.current[entry.problemId] = entry.code;
+    setNotice({ tone: "info", message: "Loading the saved submission result…" });
+    setLoadingHistoryId(entry.id);
+    setMobilePane("code");
+
+    try {
+      const latest = await getSubmission(apiBase, entry.id);
+      if (token !== historyLoadTokenRef.current) return;
+      setSubmission(latest);
+      updateHistoryStatus(entry.id, latest.status);
+      setNotice(null);
+    } catch (error) {
+      if (token !== historyLoadTokenRef.current) return;
+      setNotice({
+        tone: "error",
+        message: error instanceof Error ? error.message : "Could not load that submission.",
+      });
+    } finally {
+      if (token === historyLoadTokenRef.current) setLoadingHistoryId(null);
+    }
+  }
+
+  function clearHistory() {
+    setHistory([]);
+    clearStoredHistory();
+    setNotice({ tone: "info", message: "Local submission history cleared." });
+  }
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark">{"{}"}</span>
-          <span>CodeJudge</span>
-        </div>
-        <nav className="main-nav">
-          <button className="nav-active">Problems</button>
-          <button>Contest</button>
-          <button>Discuss</button>
-        </nav>
-        <div className="topbar-right">
-          <label className="api-field">
-            API
-            <input value={apiBase} onChange={(event) => setApiBase(event.target.value)} />
-          </label>
-          <span className="api-status">
-            <span className="api-dot" />
-            Connected to submission service
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M8.2 7.5 4.7 12l3.5 4.5M15.8 7.5l3.5 4.5-3.5 4.5M13.8 5.5l-3.6 13"
+                fill="none"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="1.8"
+              />
+            </svg>
           </span>
+          <span className="brand-copy">
+            <strong>CodeEval</strong>
+            <small>Python workspace</small>
+          </span>
+        </div>
+
+        <div className="workspace-context" aria-hidden="true">
+          <span>Workspace</span>
+          <i>/</i>
+          <strong>{activeProblem?.title ?? "Loading problems"}</strong>
+        </div>
+
+        <nav className="mobile-pane-tabs" aria-label="Workspace panes">
+          {(
+            [
+              ["problems", "Problems"],
+              ["problem", "Problem"],
+              ["code", "Code"],
+            ] as const
+          ).map(([pane, label]) => (
+            <button
+              key={pane}
+              type="button"
+              className={mobilePane === pane ? "active" : ""}
+              aria-current={mobilePane === pane ? "page" : undefined}
+              onClick={() => setMobilePane(pane)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="topbar-right">
+          <ApiStatus
+            apiBase={apiBase}
+            configuredBase={configuredBase}
+            status={health}
+            onApply={applyApiBase}
+            onRefresh={() => void refreshHealth()}
+          />
         </div>
       </header>
 
-      <div className="workspace">
-        <aside className="problem-sidebar">
-          <div className="sidebar-title">Problems</div>
-          <input
-            className="search-input"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search questions"
-          />
-          <div className="difficulty-filters">
-            {(["All", "Easy", "Medium"] as const).map((option) => (
-              <button
-                key={option}
-                className={difficulty === option ? "filter-active" : ""}
-                onClick={() => setDifficulty(option)}
-              >
-                {option}
-              </button>
-            ))}
-          </div>
-          <div className="problem-list">
-            {visibleProblems.map((problem) => (
-              <button
-                key={problem.id}
-                className={`problem-list-item ${problem.id === activeProblem.id ? "selected" : ""}`}
-                onClick={() => selectProblem(problem)}
-              >
-                <span className="problem-number">{problem.number}</span>
-                <span className="problem-name">{problem.title}</span>
-                <span className={`difficulty ${problem.difficulty.toLowerCase()}`}>
-                  {problem.difficulty}
-                </span>
-              </button>
-            ))}
-          </div>
-        </aside>
+      <div className={`workspace mobile-${mobilePane}`}>
+        <ProblemList
+          problems={problems}
+          activeId={activeProblemId}
+          loading={catalogState === "loading" && !problems.length}
+          onSelect={selectProblem}
+        />
 
-        <section className="problem-pane">
-          <div className="pane-tabs">
-            <button
-              className={problemTab === "description" ? "active" : ""}
-              onClick={() => setProblemTab("description")}
-            >
-              Description
-            </button>
-            <button
-              className={problemTab === "submissions" ? "active" : ""}
-              onClick={() => setProblemTab("submissions")}
-            >
-              Submissions
-            </button>
-          </div>
-
-          {problemTab === "description" ? (
-            <div className="problem-content">
-              <div className="problem-heading">
-                <h1>
-                  {activeProblem.number}. {activeProblem.title}
-                </h1>
-                <div className="problem-meta">
-                  <span className={`difficulty ${activeProblem.difficulty.toLowerCase()}`}>
-                    {activeProblem.difficulty}
-                  </span>
-                  <span>Acceptance {activeProblem.acceptance}</span>
-                </div>
-              </div>
-
-              {activeProblem.description.map((paragraph) => (
-                <p key={paragraph}>{paragraph}</p>
-              ))}
-
-              <h3>Examples</h3>
-              {activeProblem.examples.map((item, index) => (
-                <div className="example-card" key={item.input}>
-                  <strong>Example {index + 1}:</strong>
-                  <div className="example-block">
-                    <span>Input:</span>
-                    <pre>{item.input}</pre>
-                  </div>
-                  <div className="example-block">
-                    <span>Output:</span>
-                    <pre>{item.output}</pre>
-                  </div>
-                  <p>{item.explanation}</p>
-                </div>
-              ))}
-
-              <h3>Constraints</h3>
-              <ul className="constraint-list">
-                {activeProblem.constraints.map((constraint) => (
-                  <li key={constraint}>{constraint}</li>
-                ))}
-              </ul>
-
-              <div className="tag-row">
-                {activeProblem.tags.map((tag) => (
-                  <span key={tag}>{tag}</span>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="submission-history">
-              <h2>My Submissions</h2>
-              {history.length ? (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Status</th>
-                      <th>Problem</th>
-                      <th>Time</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {history.map((row) => (
-                      <tr key={row.id}>
-                        <td className={statusClass(row.status)}>
-                          {statusLabel(row.status)}
-                        </td>
-                        <td>{row.problem}</td>
-                        <td>{row.time}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <p className="empty-copy">No submissions yet. Run or submit your code.</p>
-              )}
-            </div>
-          )}
-        </section>
+        <ProblemPanel
+          problem={activeProblem}
+          history={history}
+          catalogState={catalogState}
+          catalogError={catalogError}
+          activeSubmissionId={submission?.id ?? null}
+          loadingHistoryId={loadingHistoryId}
+          onRetryCatalog={retryCatalog}
+          onOpenHistory={(entry) => void openHistory(entry)}
+          onClearHistory={clearHistory}
+        />
 
         <section className="solution-pane">
           <div className="editor-toolbar">
-            <span className="language-pill">Python 3</span>
-            <button
-              className="reset-button"
-              onClick={() => {
-                setCode(activeProblem.starterCode);
-                setNotice("Editor reset to starter code.");
-              }}
-            >
-              Reset
-            </button>
+            <div className="editor-toolbar-left">
+              <span className="language-pill">Python 3</span>
+              <span className="editor-context">
+                {activeProblem ? activeProblem.title : "No problem selected"}
+              </span>
+            </div>
+            <div className="editor-toolbar-right">
+              <span className="shortcut-hint">
+                <kbd>Ctrl</kbd>
+                <span>/</span>
+                <kbd>⌘</kbd>
+                <span>+</span>
+                <kbd>Enter</kbd>
+              </span>
+              <button
+                className="ghost-button"
+                type="button"
+                onClick={resetCode}
+                disabled={!activeProblem || busy}
+              >
+                Reset
+              </button>
+            </div>
           </div>
 
-          <div className="editor">
-            <div className="line-numbers">
-              {Array.from({ length: lineCount }, (_, index) => (
-                <span key={index}>{index + 1}</span>
-              ))}
-            </div>
-            <textarea
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              spellCheck={false}
-              aria-label="Python code editor"
-            />
+          <div className="editor-frame">
+            <CodeEditor value={code} onChange={changeCode} onSubmit={() => void submitCode()} />
           </div>
 
           <div className="editor-actions">
-            <button className="run-button" onClick={() => judge("run")} disabled={busy !== null}>
-              {busy === "run" ? "Running..." : "Run"}
-            </button>
+            <div className="editor-status">
+              <span>{lineCount} {pluralize(lineCount, "line")}</span>
+              <span className="editor-status-dot" aria-hidden="true" />
+              <span>
+                {health.state === "ready"
+                  ? "Judge ready"
+                  : health.state === "checking"
+                    ? "Checking judge"
+                    : "Judge unavailable"}
+              </span>
+            </div>
             <button
               className="submit-button"
-              onClick={() => judge("submit")}
-              disabled={busy !== null}
+              type="button"
+              onClick={() => void submitCode()}
+              disabled={!canSubmit}
+              title={!canSubmit && health.state !== "ready" ? "The submission service is not ready" : undefined}
             >
-              {busy === "submit" ? "Submitting..." : "Submit"}
+              {busy ? (
+                <>
+                  <span className="spinner on-button" aria-hidden="true" />
+                  Judging…
+                </>
+              ) : (
+                <>
+                  Submit solution
+                  <span className="button-arrow" aria-hidden="true">
+                    →
+                  </span>
+                </>
+              )}
             </button>
           </div>
 
-          <div className="judge-console">
-            <div className="console-tabs">
-              <button
-                className={resultTab === "testcase" ? "active" : ""}
-                onClick={() => setResultTab("testcase")}
-              >
-                Testcase
-              </button>
-              <button
-                className={resultTab === "result" ? "active" : ""}
-                onClick={() => setResultTab("result")}
-              >
-                Submission Result
-              </button>
-            </div>
-
-            {notice ? <div className="console-notice">{notice}</div> : null}
-
-            {resultTab === "testcase" ? (
-              <div className="console-body">
-                <div className="example-selector">
-                  {activeProblem.examples.map((item, index) => (
-                    <button
-                      key={item.input}
-                      className={selectedExample === index ? "active" : ""}
-                      onClick={() => setSelectedExample(index)}
-                    >
-                      Case {index + 1}
-                    </button>
-                  ))}
-                </div>
-                <div className="case-grid">
-                  <div>
-                    <span>Input</span>
-                    <pre>{example.input}</pre>
-                  </div>
-                  <div>
-                    <span>Expected</span>
-                    <pre>{example.output}</pre>
-                  </div>
-                  <div>
-                    <span>Actual</span>
-                    <pre>
-                      {matchingResult?.actual_stdout ||
-                        firstResult?.actual_stdout ||
-                        "Run your code to see output"}
-                    </pre>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="console-body">
-                {result ? (
-                  <>
-                    <div className={`result-summary ${statusClass(result.status)}`}>
-                      <strong>{statusLabel(result.status)}</strong>
-                      <span>
-                        {result.results.length} test case
-                        {result.results.length === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                    <table className="result-table">
-                      <thead>
-                        <tr>
-                          <th>Test Case</th>
-                          <th>Status</th>
-                          <th>Exit</th>
-                          <th>Runtime</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {result.results.map((item) => (
-                          <tr key={item.id}>
-                            <td>{item.test_case_id || "submission"}</td>
-                            <td className={statusClass(item.status)}>
-                              {statusLabel(item.status)}
-                            </td>
-                            <td>{item.exit_code ?? "-"}</td>
-                            <td>{item.duration_ms} ms</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </>
-                ) : (
-                  <p className="empty-copy">Submit your solution to see detailed results.</p>
-                )}
-              </div>
-            )}
-          </div>
+          <ResultConsole
+            problemId={activeProblem?.id ?? null}
+            examples={activeProblem?.examples ?? []}
+            result={submission}
+            busy={busy}
+            notice={notice}
+          />
         </section>
       </div>
     </div>
   );
+}
+
+function delay(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }

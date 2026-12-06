@@ -1,14 +1,18 @@
 # code-evaluation-frontend
 
-Separate Next.js frontend for Project 4 — Distributed Code Evaluation Platform. It is intentionally outside `code-evaluation-platform` so backend and frontend dependencies stay isolated.
+Next.js workspace for the Project 4 distributed code evaluation platform. The frontend
+loads the published problem catalog from the API, submits Python solutions, polls judged
+results, and keeps a local submission history.
 
 ## Features
 
-- LeetCode-style problem workspace with searchable problem list.
-- Problem statement with examples, constraints, and tags.
-- Python code editor with line numbers and starter code.
-- Run and Submit actions backed by the FastAPI submission endpoints.
-- Testcase output, detailed verdict table, and local submission history.
+- Problem catalog loaded from `GET /api/v1/problems`, enriched with examples and starter code.
+- CodeMirror 6 Python editor with syntax highlighting, bracket matching, and `Ctrl/Cmd+Enter`.
+- Live API readiness indicator using `GET /health/ready`.
+- Honest single-submit flow backed by the real submission API.
+- Verdict details for every test, including stdout, stderr, exit code, and duration.
+- Submission history persisted in browser `localStorage`.
+- Responsive Problem / Code workspace for desktop, tablet, and mobile.
 
 ## Local setup
 
@@ -22,16 +26,22 @@ Open `http://localhost:3000`.
 
 ## Environment
 
-`NEXT_PUBLIC_API_BASE_URL` points to the FastAPI service. Default is `http://localhost:8000`.
+`API_BASE_URL` is read at request time by the Next.js server and passed to the client.
+Restart or rebuild the frontend container after changing it.
+
+- Local Compose or standalone development: `API_BASE_URL=http://localhost:8000`.
+- Kubernetes behind HAProxy: leave empty so the browser calls same-origin `/api/v1`.
+- The value may include or omit a trailing `/api/v1`; the frontend normalizes it.
 
 The frontend uses these backend endpoints:
 
+- `GET /api/v1/problems`
 - `POST /api/v1/submissions`
 - `GET /api/v1/submissions/{submission_id}`
+- `GET /health/ready`
 
-Demo problem IDs live in `lib/problems.ts` and must match the seeded problem IDs supplied by Student 2.
-
-The backend must allow this origin through `FRONTEND_ORIGINS`, which defaults to `http://localhost:3000,http://127.0.0.1:3000` in `code-evaluation-platform/.env.example`.
+The backend must allow the browser origin through `FRONTEND_ORIGINS`. Compose defaults to
+`http://localhost:3000,http://127.0.0.1:3000`.
 
 ## Checks
 

@@ -4,7 +4,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "CodeEval",
-  description: "Python code evaluation workspace",
+  description: "Submit Python solutions and inspect judged test results.",
+  applicationName: "CodeEval",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

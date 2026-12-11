@@ -55,6 +55,15 @@ export interface SubmissionCreatePayload {
   code: string;
 }
 
+export interface SampleRunCreatePayload {
+  problem_id: string;
+  code: string;
+}
+
+export interface SampleRun extends Submission {
+  message: string | null;
+}
+
 export interface HistoryEntry {
   id: string;
   problemId: string;

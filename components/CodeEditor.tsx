@@ -2,9 +2,10 @@
 
 import type { ReactCodeMirrorProps } from "@uiw/react-codemirror";
 import { indentWithTab } from "@codemirror/commands";
-import { indentUnit } from "@codemirror/language";
+import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { python } from "@codemirror/lang-python";
 import { EditorView, keymap } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef } from "react";
 
@@ -20,8 +21,8 @@ const editorTheme = EditorView.theme(
   {
     "&": {
       height: "100%",
-      backgroundColor: "#fbfcff",
-      color: "#18212f",
+      backgroundColor: "var(--code-bg)",
+      color: "var(--text)",
       fontSize: "13px",
     },
     ".cm-scroller": {
@@ -31,46 +32,101 @@ const editorTheme = EditorView.theme(
     },
     ".cm-content": {
       padding: "18px 0 56px",
-      caretColor: "#2563eb",
+      caretColor: "var(--accent)",
     },
     ".cm-line": {
       padding: "0 18px 0 10px",
     },
     ".cm-gutters": {
       minWidth: "48px",
-      borderRight: "1px solid #e7eaf0",
-      backgroundColor: "#fbfcff",
-      color: "#9aa4b2",
+      borderRight: "1px solid var(--border)",
+      backgroundColor: "var(--code-bg)",
+      color: "var(--muted)",
     },
     ".cm-activeLine": {
-      backgroundColor: "rgba(37, 99, 235, 0.045)",
+      backgroundColor: "var(--accent-soft)",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "rgba(37, 99, 235, 0.06)",
-      color: "#475569",
+      backgroundColor: "var(--accent-soft)",
+      color: "var(--text-soft)",
     },
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
-      backgroundColor: "#dbeafe !important",
+      backgroundColor: "var(--editor-selection) !important",
     },
     ".cm-cursor": {
-      borderLeftColor: "#2563eb",
+      borderLeftColor: "var(--accent)",
     },
     "&.cm-focused": {
       outline: "none",
     },
     ".cm-tooltip": {
       overflow: "hidden",
-      border: "1px solid #dfe4ec",
+      border: "1px solid var(--border)",
       borderRadius: "9px",
-      backgroundColor: "#ffffff",
-      boxShadow: "0 16px 38px rgba(15, 23, 42, 0.14)",
+      backgroundColor: "var(--panel)",
+      boxShadow: "var(--shadow-md)",
     },
     ".cm-panels": {
-      backgroundColor: "#f8fafc",
+      backgroundColor: "var(--panel-soft)",
     },
   },
-  { dark: false },
+  { dark: true },
 );
+
+const editorHighlight = HighlightStyle.define([
+  {
+    tag: [
+      tags.keyword,
+      tags.controlKeyword,
+      tags.moduleKeyword,
+      tags.operatorKeyword,
+      tags.definitionKeyword,
+    ],
+    color: "var(--syntax-keyword)",
+  },
+  {
+    tag: [tags.string, tags.special(tags.string), tags.regexp, tags.character],
+    color: "var(--syntax-string)",
+  },
+  {
+    tag: [tags.number, tags.bool, tags.null, tags.atom],
+    color: "var(--syntax-number)",
+  },
+  {
+    tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment],
+    color: "var(--syntax-comment)",
+    fontStyle: "italic",
+  },
+  {
+    tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
+    color: "var(--syntax-function)",
+  },
+  {
+    tag: [
+      tags.variableName,
+      tags.propertyName,
+      tags.definition(tags.variableName),
+      tags.local(tags.variableName),
+    ],
+    color: "var(--syntax-variable)",
+  },
+  {
+    tag: [tags.typeName, tags.className, tags.namespace, tags.definition(tags.typeName)],
+    color: "var(--syntax-type)",
+  },
+  {
+    tag: [tags.operator, tags.punctuation, tags.bracket, tags.derefOperator],
+    color: "var(--syntax-operator)",
+  },
+  {
+    tag: [tags.meta, tags.annotation, tags.processingInstruction],
+    color: "var(--syntax-comment)",
+  },
+  {
+    tag: tags.invalid,
+    color: "var(--red)",
+  },
+]);
 
 interface CodeEditorProps {
   value: string;
@@ -89,6 +145,7 @@ export function CodeEditor({ value, onChange, onSubmit }: CodeEditorProps) {
     () => [
       python(),
       indentUnit.of("    "),
+      syntaxHighlighting(editorHighlight),
       EditorView.lineWrapping,
       keymap.of([
         {

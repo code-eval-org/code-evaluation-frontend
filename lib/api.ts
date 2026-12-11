@@ -1,11 +1,14 @@
 import type {
   ApiProblem,
+  SampleRun,
+  SampleRunCreatePayload,
   ServiceStatus,
   Submission,
   SubmissionCreatePayload,
 } from "@/lib/types";
 
 const REQUEST_TIMEOUT_MS = 12_000;
+const SAMPLE_RUN_TIMEOUT_MS = 30_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -138,6 +141,21 @@ export async function createSubmission(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export async function runSampleTests(
+  base: string,
+  payload: SampleRunCreatePayload,
+): Promise<SampleRun> {
+  return request<SampleRun>(
+    endpoint(base, "/api/v1/sample-runs"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    SAMPLE_RUN_TIMEOUT_MS,
+  );
 }
 
 export async function getSubmission(base: string, submissionId: string): Promise<Submission> {

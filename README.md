@@ -9,9 +9,11 @@ results, and keeps a local submission history.
 - Problem catalog loaded from `GET /api/v1/problems`, enriched with examples and starter code.
 - CodeMirror 6 Python editor with syntax highlighting, bracket matching, and `Ctrl/Cmd+Enter`.
 - Live API readiness indicator using `GET /health/ready`.
-- Honest single-submit flow backed by the real submission API.
+- Sample runs against published examples only, without saving a submission.
+- Full submission flow backed by the real submission API.
 - Verdict details for every test, including stdout, stderr, exit code, and duration.
 - Submission history persisted in browser `localStorage`.
+- Dark mode by default with a persisted light/dark toggle.
 - Responsive Problem / Code workspace for desktop, tablet, and mobile.
 
 ## Local setup
@@ -36,6 +38,7 @@ Restart or rebuild the frontend container after changing it.
 The frontend uses these backend endpoints:
 
 - `GET /api/v1/problems`
+- `POST /api/v1/sample-runs`
 - `POST /api/v1/submissions`
 - `GET /api/v1/submissions/{submission_id}`
 - `GET /health/ready`

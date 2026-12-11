@@ -22,7 +22,8 @@ interface ResultConsoleProps {
   problemId: string | null;
   examples: ExampleCase[];
   result: Submission | null;
-  busy: boolean;
+  busyMode: "sample" | "submission" | null;
+  resultSource: "sample" | "submission" | null;
   notice: Notice | null;
 }
 
@@ -32,11 +33,13 @@ export function ResultConsole({
   problemId,
   examples,
   result,
-  busy,
+  busyMode,
+  resultSource,
   notice,
 }: ResultConsoleProps) {
   const [tab, setTab] = useState<ConsoleTab>(result ? "result" : "examples");
   const [selectedExample, setSelectedExample] = useState(0);
+  const busy = busyMode !== null;
 
   useEffect(() => {
     setTab(result ? "result" : "examples");
@@ -127,15 +130,23 @@ export function ResultConsole({
         ) : pending ? (
           <div className="console-pending">
             <span className="spinner large" aria-hidden="true" />
-            <strong>Sending your solution to the judge…</strong>
-            <p>The API will queue the submission and stream the result here.</p>
+            <strong>
+              {busyMode === "sample"
+                ? "Running the published sample tests…"
+                : "Sending your solution to the judge…"}
+            </strong>
+            <p>
+              {busyMode === "sample"
+                ? "The worker is executing only the visible examples. Nothing will be saved to history."
+                : "The API will queue the submission and stream the result here."}
+            </p>
           </div>
         ) : result ? (
-          <ResultView result={result} />
+          <ResultView result={result} source={resultSource} />
         ) : (
           <ConsoleEmpty
             title="No result yet"
-            copy="Submit your solution to see verdicts, runtime, stdout, and stderr for every test."
+            copy="Run the published samples or submit your solution to see verdicts, runtime, stdout, and stderr."
           />
         )}
       </div>
@@ -143,7 +154,13 @@ export function ResultConsole({
   );
 }
 
-function ResultView({ result }: { result: Submission }) {
+function ResultView({
+  result,
+  source,
+}: {
+  result: Submission;
+  source: "sample" | "submission" | null;
+}) {
   const passed = useMemo(
     () => result.results.filter((item) => item.status === "passed").length,
     [result.results],
@@ -153,6 +170,7 @@ function ResultView({ result }: { result: Submission }) {
     [result.results],
   );
   const complete = isTerminalStatus(result.status);
+  const sampleRun = source === "sample";
 
   return (
     <div className="result-view">
@@ -161,9 +179,11 @@ function ResultView({ result }: { result: Submission }) {
           <StatusBadge status={result.status} />
           <span>
             {result.results.length
-              ? `${passed} of ${result.results.length} ${pluralize(result.results.length, "test")} passed`
+              ? `${passed} of ${result.results.length} ${pluralize(result.results.length, "test")} passed${sampleRun ? " · samples only" : ""}`
               : complete
-                ? "Judging finished"
+                ? sampleRun
+                  ? "Sample run finished"
+                  : "Judging finished"
                 : "Waiting for test results"}
           </span>
         </div>
@@ -174,11 +194,11 @@ function ResultView({ result }: { result: Submission }) {
           </span>
           <span>
             <strong>#{shortId(result.id)}</strong>
-            submission
+            {sampleRun ? "sample run" : "submission"}
           </span>
           <span>
             <strong>{formatDateTime(result.created_at)}</strong>
-            submitted
+            {sampleRun ? "run at" : "submitted"}
           </span>
         </div>
       </div>
@@ -205,7 +225,9 @@ function ResultView({ result }: { result: Submission }) {
       ) : (
         <div className="inline-empty">
           {complete
-            ? "The judge finished without returning individual test details."
+            ? sampleRun
+              ? "The sample run finished without returning individual test details."
+              : "The judge finished without returning individual test details."
             : "Results will appear here as the worker finishes each test."}
         </div>
       )}

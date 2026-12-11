@@ -9,6 +9,7 @@ import {
   getSubmission,
   listProblems,
   normalizeApiBase,
+  runSampleTests,
 } from "@/lib/api";
 import { isTerminalStatus, pluralize, statusLabel } from "@/lib/format";
 import { fallbackProblems, mergeProblems } from "@/lib/problems";
@@ -29,6 +30,7 @@ import { CodeEditor } from "./CodeEditor";
 import { ProblemList } from "./ProblemList";
 import { ProblemPanel } from "./ProblemPanel";
 import { ResultConsole, type Notice } from "./ResultConsole";
+import { ThemeToggle } from "./ThemeToggle";
 
 const POLL_INTERVAL_MS = 600;
 const POLL_ATTEMPTS = 100;
@@ -36,6 +38,8 @@ const MAX_CODE_BYTES = 65_536;
 
 type CatalogState = "loading" | "ready" | "fallback";
 type MobilePane = "problems" | "problem" | "code";
+type BusyMode = "sample" | "submission";
+type ResultSource = "sample" | "submission";
 
 interface CodeWorkspaceProps {
   initialApiBaseUrl: string;
@@ -60,9 +64,10 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
   const [activeProblemId, setActiveProblemId] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [submission, setSubmission] = useState<Submission | null>(null);
+  const [resultSource, setResultSource] = useState<ResultSource | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busyMode, setBusyMode] = useState<BusyMode | null>(null);
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("problem");
@@ -77,6 +82,7 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
     [activeProblemId, problems],
   );
   const lineCount = code ? code.split("\n").length : 1;
+  const busy = busyMode !== null;
   const canSubmit = Boolean(activeProblem) && !busy && health.state === "ready";
 
   useEffect(() => {
@@ -148,6 +154,8 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
   useEffect(() => {
     if (!problems.length) {
       setActiveProblemId(null);
+      setSubmission(null);
+      setResultSource(null);
       return;
     }
 
@@ -160,6 +168,7 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
     activeProblemIdRef.current = first.id;
     setCode(draftsRef.current[first.id] ?? first.starterCode);
     setSubmission(null);
+    setResultSource(null);
     setNotice(null);
   }, [activeProblemId, problems]);
 
@@ -177,9 +186,10 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
     const nextBase = normalizeApiBase(value);
     runTokenRef.current += 1;
     historyLoadTokenRef.current += 1;
-    setBusy(false);
+    setBusyMode(null);
     setLoadingHistoryId(null);
     setSubmission(null);
+    setResultSource(null);
     setNotice({
       tone: "info",
       message: nextBase
@@ -204,6 +214,7 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
     activeProblemIdRef.current = problem.id;
     setCode(draftsRef.current[problem.id] ?? problem.starterCode);
     setSubmission(null);
+    setResultSource(null);
     setNotice(null);
   }
 
@@ -236,6 +247,16 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
           ? `${problemTitle}: ${label}.`
           : `${problemTitle}: ${label}. Open Result for details.`,
     };
+  }
+
+  function resultNotice(result: Submission, problemTitle: string): Notice {
+    if (result.status === "error") {
+      return {
+        tone: "error",
+        message: "The sample run could not be completed. Check the API status and retry.",
+      };
+    }
+    return finalNotice(result, problemTitle);
   }
 
   async function submitCode() {
@@ -285,8 +306,9 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
 
     setHistory((current) => [entry, ...current]);
     setSubmission(null);
+    setResultSource("submission");
     setNotice({ tone: "info", message: `Submitting ${problemTitle} to the judge…` });
-    setBusy(true);
+    setBusyMode("submission");
     setMobilePane("code");
 
     try {
@@ -328,7 +350,80 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
         message: error instanceof Error ? error.message : "Submission failed.",
       });
     } finally {
-      if (token === runTokenRef.current) setBusy(false);
+      if (token === runTokenRef.current) setBusyMode(null);
+    }
+  }
+
+  async function runSamples() {
+    if (!activeProblem) {
+      setNotice({ tone: "error", message: "Select a problem before running samples." });
+      return;
+    }
+
+    if (busy) return;
+
+    if (!code.trim()) {
+      setNotice({ tone: "error", message: "Write a solution before running samples." });
+      return;
+    }
+
+    if (new TextEncoder().encode(code).length > MAX_CODE_BYTES) {
+      setNotice({
+        tone: "error",
+        message: `Code must be ${MAX_CODE_BYTES / 1024} KiB or smaller.`,
+      });
+      return;
+    }
+
+    if (health.state !== "ready") {
+      setNotice({
+        tone: "error",
+        message: "The submission service is not ready. Check the API status and retry.",
+      });
+      return;
+    }
+
+    const token = runTokenRef.current + 1;
+    runTokenRef.current = token;
+
+    const problemId = activeProblem.id;
+    const problemTitle = activeProblem.title;
+    const submittedCode = code;
+
+    setSubmission(null);
+    setResultSource("sample");
+    setNotice({
+      tone: "info",
+      message: `Running ${problemTitle} against the published examples…`,
+    });
+    setBusyMode("sample");
+    setMobilePane("code");
+
+    try {
+      const result = await runSampleTests(apiBase, {
+        problem_id: problemId,
+        code: submittedCode,
+      });
+
+      if (token !== runTokenRef.current) return;
+      if (activeProblemIdRef.current === problemId) setSubmission(result);
+
+      setNotice(
+        result.message
+          ? {
+              tone: result.status === "passed" ? "success" : "error",
+              message: result.message,
+            }
+          : resultNotice(result, problemTitle),
+      );
+    } catch (error) {
+      if (token !== runTokenRef.current) return;
+      setNotice({
+        tone: "error",
+        message: error instanceof Error ? error.message : "Sample run failed.",
+      });
+    } finally {
+      if (token === runTokenRef.current) setBusyMode(null);
     }
   }
 
@@ -343,9 +438,11 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
       activeProblemIdRef.current = problem.id;
     }
 
-    setBusy(false);
+    setBusyMode(null);
     setCode(entry.code);
     draftsRef.current[entry.problemId] = entry.code;
+    setSubmission(null);
+    setResultSource("submission");
     setNotice({ tone: "info", message: "Loading the saved submission result…" });
     setLoadingHistoryId(entry.id);
     setMobilePane("code");
@@ -422,6 +519,7 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
         </nav>
 
         <div className="topbar-right">
+          <ThemeToggle />
           <ApiStatus
             apiBase={apiBase}
             configuredBase={configuredBase}
@@ -445,7 +543,9 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
           history={history}
           catalogState={catalogState}
           catalogError={catalogError}
-          activeSubmissionId={submission?.id ?? null}
+          activeSubmissionId={
+            resultSource === "submission" ? submission?.id ?? null : null
+          }
           loadingHistoryId={loadingHistoryId}
           onRetryCatalog={retryCatalog}
           onOpenHistory={(entry) => void openHistory(entry)}
@@ -495,34 +595,66 @@ export function CodeWorkspace({ initialApiBaseUrl }: CodeWorkspaceProps) {
                     : "Judge unavailable"}
               </span>
             </div>
-            <button
-              className="submit-button"
-              type="button"
-              onClick={() => void submitCode()}
-              disabled={!canSubmit}
-              title={!canSubmit && health.state !== "ready" ? "The submission service is not ready" : undefined}
-            >
-              {busy ? (
-                <>
-                  <span className="spinner on-button" aria-hidden="true" />
-                  Judging…
-                </>
-              ) : (
-                <>
-                  Submit solution
-                  <span className="button-arrow" aria-hidden="true">
-                    →
-                  </span>
-                </>
-              )}
-            </button>
+            <div className="editor-action-buttons">
+              <button
+                className="run-button"
+                type="button"
+                onClick={() => void runSamples()}
+                disabled={!canSubmit}
+                title={
+                  !canSubmit && health.state !== "ready"
+                    ? "The submission service is not ready"
+                    : "Run only the published sample tests"
+                }
+              >
+                {busyMode === "sample" ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    Running…
+                  </>
+                ) : (
+                  <>
+                    <span className="run-icon" aria-hidden="true">
+                      ▷
+                    </span>
+                    Run samples
+                  </>
+                )}
+              </button>
+              <button
+                className="submit-button"
+                type="button"
+                onClick={() => void submitCode()}
+                disabled={!canSubmit}
+                title={
+                  !canSubmit && health.state !== "ready"
+                    ? "The submission service is not ready"
+                    : undefined
+                }
+              >
+                {busyMode === "submission" ? (
+                  <>
+                    <span className="spinner on-button" aria-hidden="true" />
+                    Judging…
+                  </>
+                ) : (
+                  <>
+                    Submit solution
+                    <span className="button-arrow" aria-hidden="true">
+                      →
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           <ResultConsole
             problemId={activeProblem?.id ?? null}
             examples={activeProblem?.examples ?? []}
             result={submission}
-            busy={busy}
+            busyMode={busyMode}
+            resultSource={resultSource}
             notice={notice}
           />
         </section>

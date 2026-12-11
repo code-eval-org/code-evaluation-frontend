@@ -1,3 +1,4 @@
+import { additionalProblems } from "@/lib/additionalProblems";
 import type { ApiProblem, Difficulty, ExampleCase, Problem } from "@/lib/types";
 
 const genericStarterCode = `import sys
@@ -76,6 +77,7 @@ export const fallbackProblems: Problem[] = [
     starterCode: "a, b = map(int, input().split())\nprint(a + b)\n",
     tags: ["Python", "Math", "Input/Output"],
   },
+  ...additionalProblems,
 ];
 
 const enrichmentById = new Map(fallbackProblems.map((problem) => [problem.id, problem]));

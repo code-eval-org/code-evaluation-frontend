@@ -2,50 +2,8 @@ import type { Problem } from "@/lib/types";
 
 export const additionalProblems: Problem[] = [
   {
-    "id": "00000000-0000-0000-0000-000000000003",
-    "number": 3,
-    "title": "Balanced Brackets",
-    "description": [
-      "Read a string made of bracket characters and decide whether every opening bracket is closed by the matching bracket in the correct order.",
-      "The line may be empty. Print YES when the brackets are balanced, otherwise print NO."
-    ],
-    "time_limit_ms": 5000,
-    "memory_limit_mb": 256,
-    "output_mode": "normalized",
-    "difficulty": "Medium",
-    "examples": [
-      {
-        "input": "()[]{}",
-        "output": "YES",
-        "explanation": "Every bracket is closed in the correct order."
-      },
-      {
-        "input": "([)]",
-        "output": "NO",
-        "explanation": "The square bracket closes before the curved bracket is closed."
-      },
-      {
-        "input": "{[]}",
-        "output": "YES",
-        "explanation": "The brackets are properly nested."
-      }
-    ],
-    "constraints": [
-      "0 <= |s| <= 100000",
-      "s contains only the characters ()[]{}",
-      "Read from stdin; write only YES or NO to stdout",
-      "Python 3"
-    ],
-    "starterCode": "import sys\n\ns = sys.stdin.readline().rstrip(\"\\n\")\n\n# TODO: decide whether s is balanced.\nprint(\"NO\")\n",
-    "tags": [
-      "Python",
-      "Stack",
-      "Strings"
-    ]
-  },
-  {
-    "id": "00000000-0000-0000-0000-000000000004",
-    "number": 4,
+    "id": "00000000-0000-0000-0000-000000000012",
+    "number": 12,
     "title": "Longest Increasing Subsequence",
     "description": [
       "Given a sequence of integers, find the length of its longest strictly increasing subsequence.",
@@ -81,8 +39,8 @@ export const additionalProblems: Problem[] = [
     ]
   },
   {
-    "id": "00000000-0000-0000-0000-000000000005",
-    "number": 5,
+    "id": "00000000-0000-0000-0000-000000000013",
+    "number": 13,
     "title": "Course Schedule",
     "description": [
       "There are n courses numbered 0 to n - 1 and m prerequisite rules. A rule a b means course a must be completed before course b.",
@@ -120,45 +78,8 @@ export const additionalProblems: Problem[] = [
     ]
   },
   {
-    "id": "00000000-0000-0000-0000-000000000006",
-    "number": 6,
-    "title": "Edit Distance",
-    "description": [
-      "Given two strings a and b, find the minimum number of insertions, deletions, or replacements needed to transform a into b.",
-      "Either string may be empty."
-    ],
-    "time_limit_ms": 5000,
-    "memory_limit_mb": 256,
-    "output_mode": "normalized",
-    "difficulty": "Hard",
-    "examples": [
-      {
-        "input": "kitten\nsitting\n",
-        "output": "3",
-        "explanation": "Replace k with s, replace e with i, and insert g."
-      },
-      {
-        "input": "flaw\nlawn\n",
-        "output": "2",
-        "explanation": "Replace f with l and insert n."
-      }
-    ],
-    "constraints": [
-      "0 <= |a|, |b| <= 1000",
-      "Both strings contain only lowercase English letters",
-      "Read from stdin; write only the answer to stdout",
-      "Python 3"
-    ],
-    "starterCode": "import sys\n\na = sys.stdin.readline().rstrip(\"\\n\")\nb = sys.stdin.readline().rstrip(\"\\n\")\n\n# TODO: compute the edit distance between a and b.\nprint(0)\n",
-    "tags": [
-      "Python",
-      "Dynamic Programming",
-      "Strings"
-    ]
-  },
-  {
-    "id": "00000000-0000-0000-0000-000000000007",
-    "number": 7,
+    "id": "00000000-0000-0000-0000-000000000014",
+    "number": 14,
     "title": "Word Ladder",
     "description": [
       "Starting from begin, you may change exactly one letter per step. Every word after the starting word must appear in the dictionary.",
@@ -197,8 +118,8 @@ export const additionalProblems: Problem[] = [
     ]
   },
   {
-    "id": "00000000-0000-0000-0000-000000000008",
-    "number": 8,
+    "id": "00000000-0000-0000-0000-000000000015",
+    "number": 15,
     "title": "Minimum Spanning Tree",
     "description": [
       "You are given an undirected weighted graph with n nodes and m edges. Find the total weight of a minimum spanning tree.",
@@ -238,8 +159,8 @@ export const additionalProblems: Problem[] = [
     ]
   },
   {
-    "id": "00000000-0000-0000-0000-000000000009",
-    "number": 9,
+    "id": "00000000-0000-0000-0000-000000000016",
+    "number": 16,
     "title": "Maximum Flow",
     "description": [
       "You are given a directed network with capacities on its edges. Find the maximum amount of flow that can be sent from source s to sink t.",
@@ -279,12 +200,49 @@ export const additionalProblems: Problem[] = [
     ]
   },
   {
-    "id": "00000000-0000-0000-0000-000000000010",
-    "number": 10,
-    "title": "N-Queens Count",
+    "id": "00000000-0000-0000-0000-000000000017",
+    "number": 17,
+    "title": "House Robber",
     "description": [
-      "Count the number of ways to place n queens on an n x n chessboard so that no two queens share a row, column, or diagonal.",
-      "Print the number of valid placements."
+      "There are n houses in a row, and house i contains money[i] dollars. You may rob any set of houses, but robbing two adjacent houses triggers the alarm.",
+      "Find the maximum amount of money you can rob without robbing two adjacent houses."
+    ],
+    "time_limit_ms": 5000,
+    "memory_limit_mb": 256,
+    "output_mode": "normalized",
+    "difficulty": "Medium",
+    "examples": [
+      {
+        "input": "5\n2 7 9 3 1\n",
+        "output": "12",
+        "explanation": "Rob houses 1, 3 and 5 for 2 + 9 + 1 = 12."
+      },
+      {
+        "input": "4\n5 1 1 5\n",
+        "output": "10",
+        "explanation": "Rob houses 1 and 4 for 5 + 5 = 10."
+      }
+    ],
+    "constraints": [
+      "1 <= n <= 100000",
+      "0 <= money[i] <= 1000000000",
+      "Read from stdin; write only the answer to stdout",
+      "Python 3"
+    ],
+    "starterCode": "import sys\n\ndata = list(map(int, sys.stdin.buffer.read().split()))\nn = data[0]\nmoney = data[1 : 1 + n]\n\n# TODO: compute the maximum non-adjacent sum.\nprint(0)\n",
+    "tags": [
+      "Python",
+      "Dynamic Programming",
+      "Greedy"
+    ]
+  },
+  {
+    "id": "00000000-0000-0000-0000-000000000018",
+    "number": 18,
+    "title": "Dijkstra Shortest Path",
+    "description": [
+      "You are given a directed weighted graph with non-negative edge weights. Find the shortest distance from source s to target t.",
+      "If t is unreachable from s, print -1."
     ],
     "time_limit_ms": 5000,
     "memory_limit_mb": 256,
@@ -292,26 +250,69 @@ export const additionalProblems: Problem[] = [
     "difficulty": "Hard",
     "examples": [
       {
-        "input": "4\n",
-        "output": "2",
-        "explanation": "There are exactly two valid placements on a 4 x 4 board."
+        "input": "5 6 0 4\n0 1 2\n0 2 4\n1 2 1\n1 3 7\n2 4 3\n3 4 1\n",
+        "output": "6",
+        "explanation": "The shortest path is 0 -> 1 -> 2 -> 4 with total weight 6."
       },
       {
-        "input": "8\n",
-        "output": "92",
-        "explanation": "There are 92 valid placements on an 8 x 8 board."
+        "input": "3 2 0 2\n0 1 5\n0 2 10\n",
+        "output": "10",
+        "explanation": "The direct edge 0 -> 2 has weight 10."
       }
     ],
     "constraints": [
-      "1 <= n <= 12",
+      "1 <= n <= 100000",
+      "0 <= m <= 200000",
+      "0 <= s, t < n",
+      "0 <= u, v < n, u != v",
+      "0 <= w <= 1000000000",
+      "Parallel edges may appear",
       "Read from stdin; write only the answer to stdout",
       "Python 3"
     ],
-    "starterCode": "import sys\n\nn = int(sys.stdin.readline())\n\n# TODO: count valid N-Queens placements.\nprint(0)\n",
+    "starterCode": "import sys\n\ndata = list(map(int, sys.stdin.buffer.read().split()))\nn, m, s, t = data[0], data[1], data[2], data[3]\nedges = [(data[i], data[i + 1], data[i + 2]) for i in range(4, 4 + 3 * m, 3)]\n\n# TODO: compute the shortest distance from s to t.\nprint(-1)\n",
     "tags": [
       "Python",
-      "Backtracking",
-      "Combinatorics"
+      "Graphs",
+      "Shortest Path",
+      "Heap"
+    ]
+  },
+  {
+    "id": "00000000-0000-0000-0000-000000000019",
+    "number": 19,
+    "title": "Longest Common Subsequence",
+    "description": [
+      "Given two strings a and b, find the length of their longest common subsequence.",
+      "A subsequence keeps the original order, and it must appear in both strings."
+    ],
+    "time_limit_ms": 5000,
+    "memory_limit_mb": 256,
+    "output_mode": "normalized",
+    "difficulty": "Hard",
+    "examples": [
+      {
+        "input": "abcde\nace\n",
+        "output": "3",
+        "explanation": "The longest common subsequence is ace."
+      },
+      {
+        "input": "abc\ndef\n",
+        "output": "0",
+        "explanation": "The two strings have no characters in common."
+      }
+    ],
+    "constraints": [
+      "0 <= |a|, |b| <= 1000",
+      "Both strings contain only lowercase English letters",
+      "Read from stdin; write only the answer to stdout",
+      "Python 3"
+    ],
+    "starterCode": "import sys\n\na = sys.stdin.readline().rstrip(\"\\n\")\nb = sys.stdin.readline().rstrip(\"\\n\")\n\n# TODO: compute the longest common subsequence length.\nprint(0)\n",
+    "tags": [
+      "Python",
+      "Dynamic Programming",
+      "Strings"
     ]
   }
 ];
